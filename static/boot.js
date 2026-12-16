@@ -1,0 +1,1 @@
+(async()=>{try{me=await api('/me');await refresh();applyPrefs();loadTimer();render()}catch{me=null;renderLogin()}if('serviceWorker'in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{})})();

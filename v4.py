@@ -113,7 +113,7 @@ def image_add(id:str,p:Image,req:Request):
     if not valid or len(data)>2*1024*1024:raise HTTPException(422,'PNG, JPEG или WebP до 2 МБ')
     with db() as c:
         r=access(c,id,u)
-        if r['kind'] not in ('journal','wishlist','goals'):raise HTTPException(422,'Вложения недоступны')
+        if r['kind'] not in ('journal','wishlist','goals','study','books','blog','notes','recipes','media'):raise HTTPException(422,'Вложения недоступны')
         if c.execute('SELECT count(*) FROM v4_images WHERE record_id=?',(id,)).fetchone()[0]>=10:raise HTTPException(422,'Не более 10 изображений на запись')
         c.execute('INSERT INTO v4_images VALUES(?,?,?,?,?,?)',(uid(),u['id'],id,p.mime,data,now()))
     return {'ok':True}

@@ -17,7 +17,7 @@ def test_coins_and_shared_pet(clients):
     assert a.patch('/api/v3/pet',json={'skin':'calico','room':'pink'}).status_code==200
     assert b.get('/api/v3/pet').json()['skin']=='calico'
     assert a.patch('/api/v3/pet',json={'wear':'crown'}).status_code==422
-    assert len(a.get('/api/v3/pet').json()['catalog'])==91
+    assert len(a.get('/api/v3/pet').json()['catalog'])==99
     assert a.post('/api/v3/pet/album').status_code==200
     assert len(b.get('/api/v3/pet').json()['album'])==1
 
@@ -83,6 +83,6 @@ with app.db() as c:
         assert c.execute('SELECT qty FROM pet_inventory WHERE item=\'bow\'').fetchone()[0]==1
         assert c.execute('SELECT count(*) FROM pet_actions').fetchone()[0]==1
         data=diary.v3.finance_data(c,'personal',o);assert data['accounts'][0]['balance']==984
-        assert len(data['transactions'])==2 and c.execute('PRAGMA user_version').fetchone()[0]==5
+        assert len(data['transactions'])==2 and c.execute('PRAGMA user_version').fetchone()[0]==9
         assert c.execute('PRAGMA integrity_check').fetchone()[0]=='ok'
     assert len(list((tmp_path/'backups').glob('pre-v03-*.sqlite3')))==1

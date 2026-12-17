@@ -67,5 +67,5 @@ def test_catalog_and_reserve(clients):
         for r in c.execute('SELECT id FROM users').fetchall():diary.v3.credit(c,r[0],'spend:'+r[0],-50,'Test')
     assert a.post('/api/v5/pet/reserve').status_code==200;assert b.post('/api/v5/pet/reserve').status_code==409
     assert get(a)['inventory']['dry']==1
-    catalog=get(a)['catalog'];assert len(catalog)==91
+    catalog=get(a)['catalog'];assert len(catalog)==99
     assert all((diary.ROOT/'static'/'items'/(x['id']+'.svg')).is_file() for x in catalog)

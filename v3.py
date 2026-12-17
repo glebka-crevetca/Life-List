@@ -236,6 +236,9 @@ def finance_create(scope:str,kind:str,data:dict,req:Request):
     u=user(req);o=u['id'];scope_ok(scope);p=parse_fin(kind,data);id=uid()
     with db() as c:
         c.execute('BEGIN IMMEDIATE');validate_fin(c,kind,p,scope,o,None);v=p.model_dump(exclude={'version'});keys=['id','owner','scope',*v];vals=[id,o,scope,*v.values()];c.execute(f'INSERT INTO {TABLES[kind]} ('+','.join(keys)+') VALUES('+','.join('?' for _ in keys)+')',vals)
+        if scope=='shared':
+            import app as core
+            core.v81.shared_created(c,u,id,'Добавлена запись в общих финансах','finances')
     return {'id':id}
 @app.put('/api/v3/finance/{scope}/{kind}/{id}')
 def finance_update(scope:str,kind:str,id:str,data:dict,req:Request):
@@ -281,7 +284,11 @@ def recurring_confirm(scope:str,id:str,req:Request):
             import calendar
             nxt=date(d.year+1,d.month,min(d.day,calendar.monthrange(d.year+1,d.month)[1])).isoformat()
         else:nxt=next_date(r['day'],r['period'])
-        c.execute('INSERT OR IGNORE INTO finance_transactions(id,owner,scope,type,amount,account,category,day,note,legacy) VALUES(?,?,?,?,?,?,?,?,?,?)',(uid(),u['id'],scope,'expense',r['amount'],r['account'],r['category'],r['day'],r['name'],key));c.execute('UPDATE finance_recurring SET day=? WHERE id=?',(nxt,id))
+        tid=uid();added=c.execute('INSERT OR IGNORE INTO finance_transactions(id,owner,scope,type,amount,account,category,day,note,legacy) VALUES(?,?,?,?,?,?,?,?,?,?)',(tid,u['id'],scope,'expense',r['amount'],r['account'],r['category'],r['day'],r['name'],key)).rowcount
+        c.execute('UPDATE finance_recurring SET day=? WHERE id=?',(nxt,id))
+        if added and scope=='shared':
+            import app as core
+            core.v81.shared_created(c,u,tid,'Добавлена запись в общих финансах','finances')
     return {'ok':True}
 @app.get('/api/v3/finance/{scope}/csv')
 def finance_csv(scope:str,req:Request):

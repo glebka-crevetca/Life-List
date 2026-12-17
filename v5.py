@@ -58,7 +58,7 @@ def migrate(c):
         for key,done in [('new_home',bool(sl)),('playroom',sum(z.startswith('toy') for z in sl)>=3),('collector',sum(q>0 for q in inv.values())>=10),('family_album',c.execute('SELECT count(*) FROM pet_album').fetchone()[0]>=3)]:
             if done:c.execute('INSERT OR IGNORE INTO pet_achievement_claims VALUES(?)',('v05:'+key,))
     for r in c.execute('SELECT id FROM users'):bonus(c,r[0])
-    c.execute('PRAGMA user_version=5')
+    if c.execute('PRAGMA user_version').fetchone()[0]<5:c.execute('PRAGMA user_version=5')
 
 def advance(c,t=None):
     t=time.time() if t is None else t
@@ -102,7 +102,7 @@ def config(p,req):
             if p.skin not in v3.SKINS:raise HTTPException(422,'Неверная расцветка')
             c.execute('UPDATE pet_v3 SET skin=?',(p.skin,))
         if p.room is not None:
-            if p.room not in ('olive','pink','lavender'):raise HTTPException(422,'Неверная комната')
+            if p.room not in ('olive','pink','lavender','garden'):raise HTTPException(422,'Неверная комната')
             c.execute('UPDATE pet_v3 SET room=?',(p.room,))
         if p.wear is not None or p.wear_slot is not None:
             k=p.wear or '';z=p.wear_slot or WEAR.get(k)

@@ -1,4 +1,4 @@
-"""Life List v0.5: initialize a disposable Render demonstration database."""
+"""Life List v0.8: initialize a disposable Render demonstration database."""
 import os
 
 password = os.environ.get('DEMO_PASSWORD', '')

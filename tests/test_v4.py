@@ -56,7 +56,7 @@ def test_wellbeing_and_catalog(clients):
     a,b=clients;d=date.today().isoformat();assert a.put('/api/v4/wellbeing/'+d,json={'bed':'23:00','wake':'07:00','quality':4}).status_code==200
     assert b.get('/api/v4/state').json()['wellbeing']==[]
     assert a.get('/api/v4/state').json()['wellbeing'][0]['bed']=='23:00'
-    catalog=a.get('/api/v3/pet').json()['catalog'];assert len({x['icon'] for x in catalog})==91
+    catalog=a.get('/api/v3/pet').json()['catalog'];assert len({x['icon'] for x in catalog})==99
     assert all((diary.ROOT/'static'/'items'/(x['id']+'.svg')).is_file() for x in catalog)
     assert {x['id']:x['name'] for x in catalog}['snack']=='Влажный корм'
     assert a.post('/api/v3/pet/action',json={'action':'sleep'}).status_code==200

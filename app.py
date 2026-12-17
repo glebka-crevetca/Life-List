@@ -13,8 +13,8 @@ load_dotenv(ROOT/'.env')
 DB=Path(os.getenv('DIARY_DB', str(ROOT/'data'/'diary.sqlite3')))
 SECURE=os.getenv('SECURE_COOKIE','false').lower()=='true'
 THEMES={'classic','dark','lavender','pink'}
-KINDS={'notes','shopping','events','tasks','goals','habits','journal','study','blog','finances','wellbeing','books','wishlist','focus','daily'}
-SHARED={'tasks','goals','wishlist','notes','shopping','events','habits'}
+KINDS={'media','recipes','flashcards','notes','shopping','events','tasks','goals','habits','journal','study','blog','finances','wellbeing','books','wishlist','focus','daily'}
+SHARED={'media','recipes','tasks','goals','wishlist','notes','shopping','events','habits'}
 app=FastAPI(title='Life List',docs_url=None,redoc_url=None,openapi_url=None)
 app.mount('/static',StaticFiles(directory=ROOT/'static'),name='static')
 
@@ -37,9 +37,11 @@ def init():
     if DB.exists():
         with sqlite3.connect(DB) as old:
             cols={r[1] for r in old.execute('PRAGMA table_info(records)')}
-            if cols and ('priority' not in cols or old.execute('PRAGMA user_version').fetchone()[0]<5):
+            if cols and ('priority' not in cols or old.execute('PRAGMA user_version').fetchone()[0]<9):
                 folder=DB.parent/'backups'; folder.mkdir(exist_ok=True)
-                target=folder/f'pre-v{"02" if "priority" not in cols else ("03" if old.execute('PRAGMA user_version').fetchone()[0]<3 else "04")}-{datetime.now():%Y%m%d-%H%M%S}-{uid()[:8]}.sqlite3'
+                target=folder/f'pre-v{"02" if "priority" not in cols else ("03" if old.execute('PRAGMA user_version').fetchone()[0]<3 else ("04" if old.execute('PRAGMA user_version').fetchone()[0]<5 else ("06" if old.execute('PRAGMA user_version').fetchone()[0]>=6 else "05")))}-{datetime.now():%Y%m%d-%H%M%S}-{uid()[:8]}.sqlite3'
+                if old.execute('PRAGMA user_version').fetchone()[0]==8:
+                    target=folder/f'pre-v08-{datetime.now():%Y%m%d-%H%M%S}-{uid()[:8]}.sqlite3'
                 with sqlite3.connect(target) as backup: old.backup(backup)
     with db() as c:
         c.execute('PRAGMA journal_mode=WAL')
@@ -69,6 +71,16 @@ CREATE TABLE IF NOT EXISTS ai_usage(owner TEXT REFERENCES users(id), day TEXT, c
         v3.migrate(c)
         v4.migrate(c)
         v5.migrate(c)
+        v6.migrate(c)
+        v8.migrate(c)
+        v81.migrate(c)
+    if not os.getenv('DEMO_PASSWORD'):
+        try:
+            from backup_tool import copy
+            target=DB.parent/'backups'/('daily-'+date.today().isoformat()+'.sqlite3')
+            if not target.exists():copy(DB,target)
+        except (OSError,ValueError,sqlite3.Error) as exc:
+            import logging;logging.warning('Automatic backup failed: %s',exc)
 
 
 def hash_password(p):
@@ -134,7 +146,10 @@ def login(p:Login,req:Request):
     r=JSONResponse({'ok':True}); r.set_cookie('diary_session',token,httponly=True,secure=SECURE,samesite='strict',max_age=14*86400); return r
 @app.post('/api/logout')
 def logout(req:Request):
-    with db() as c: c.execute('DELETE FROM sessions WHERE token=?',(digest(req.cookies.get('diary_session','')),))
+    with db() as c:
+        token=digest(req.cookies.get('diary_session',''))
+        c.execute('DELETE FROM n81_devices WHERE session=?',(token,))
+        c.execute('DELETE FROM sessions WHERE token=?',(token,))
     r=JSONResponse({'ok':True}); r.delete_cookie('diary_session',secure=SECURE,httponly=True,samesite='strict'); return r
 @app.get('/api/me')
 def me(req:Request): return user(req)
@@ -187,11 +202,12 @@ def next_date(value,repeat):
         y,m=(d.year+1,1) if d.month==12 else (d.year,d.month+1)
         return date(y,m,min(d.day,calendar.monthrange(y,m)[1])).isoformat()
     return (d+timedelta(days=1 if repeat=='daily' else 7)).isoformat()
-def recur(c,p,u,id):
+def recur(c,p,u,id,actor=None):
     if p.repeat=='none' or p.status!='done' or c.execute('SELECT 1 FROM records WHERE repeat_source=?',(id,)).fetchone(): return
     data=p.model_dump(); data.update(day=next_date(p.day,p.repeat),status='open',stage='planned',version=None)
     if p.deadline: data['deadline']=next_date(p.deadline,p.repeat)
-    insert_record(c,Record(**data),u,uid(),id)
+    new_id=uid();insert_record(c,Record(**data),u,new_id,id)
+    if p.scope=='shared': v81.shared_created(c,actor or u,new_id,p.title)
 def award(c,p,u,id):
     v3.reward_record(c,p,u,id)
     if p.kind in ('tasks','goals') and p.status=='done' and not p.checklist and not c.execute('SELECT 1 FROM awards WHERE record_id=?',(id,)).fetchone(): c.execute('INSERT INTO awards VALUES(?,?)',(id,u['id']))
@@ -212,7 +228,8 @@ def create(p:Record,req:Request):
     u=user(req); validate(p); id=uid(); t=now()
     if p.kind=='finances': raise HTTPException(422,'Используйте финансовый менеджер v0.3')
     with db() as c:
-        c.execute('BEGIN IMMEDIATE'); validate_links(c,p,u,id); insert_record(c,p,u,id); award(c,p,u,id); recur(c,p,u,id); audit(c,u,p.scope,'Создано',p.title)
+        c.execute('BEGIN IMMEDIATE'); validate_links(c,p,u,id); insert_record(c,p,u,id); award(c,p,u,id); recur(c,p,u,id); audit(c,u,p.scope,'Создано',p.title); v8.run_rules(c,u,id)
+        if p.scope=='shared': v81.shared_created(c,u,id,p.title)
     return {'id':id}
 @app.put('/api/records/{id}')
 def update(id:str,p:Record,req:Request):
@@ -225,12 +242,12 @@ def update(id:str,p:Record,req:Request):
         # A legacy client may omit new fields; preserve them rather than reset.
         for k in EXTRA:
             if k not in p.model_fields_set: setattr(p,k,r[k])
-        validate(p); validate_links(c,p,u,id)
+        validate(p); validate_links(c,p,u,id); v8.check_dependencies(c,id,p)
         fields=['title','note','day','status','value','updated','completed_at']+EXTRA
         completed=(r['completed_at'] or now()) if p.status=='done' else None
         vals=[p.title.strip(),p.note,p.day,p.status,p.value,now(),completed]+[('done' if p.status=='done' else ('planned' if p.stage=='done' else p.stage)) if k=='stage' else getattr(p,k) for k in EXTRA]
         c.execute('UPDATE records SET '+','.join(k+'=?' for k in fields)+',version=version+1 WHERE id=?',(*vals,id))
-        award(c,p,u,id); recur(c,p,{'id':r['owner']},id); audit(c,u,p.scope,'Завершено' if p.status=='done' and r['status']!='done' else 'Изменено',p.title)
+        award(c,p,u,id); recur(c,p,{'id':r['owner']},id,actor=u); audit(c,u,p.scope,'Завершено' if p.status=='done' and r['status']!='done' else 'Изменено',p.title); v8.run_rules(c,u,id)
     return {'ok':True}
 @app.delete('/api/records/{id}')
 def delete(id:str,req:Request):
@@ -279,7 +296,8 @@ def export(req:Request):
     u=user(req)
     with db() as c:
         result={'schema':2,'daily_state':[dict(r) for r in c.execute('SELECT * FROM daily_state WHERE owner=?',(u['id'],))],'purchases':[dict(r) for r in c.execute('SELECT * FROM purchases WHERE owner=?',(u['id'],))],'awards':[dict(r) for r in c.execute('SELECT * FROM awards WHERE owner=?',(u['id'],))],'exported_at':now(),'profile':{'name':u['name'],'theme':u['theme']},'records':[dict(r) for r in c.execute('SELECT * FROM records WHERE owner=?',(u['id'],))],'habit_logs':[dict(r) for r in c.execute('SELECT h.* FROM habit_logs h JOIN records r ON r.id=h.record_id WHERE r.owner=?',(u['id'],))],'pet_actions':[dict(r) for r in c.execute('SELECT * FROM pet_actions WHERE owner=?',(u['id'],))]}
-        result['schema']=4; result['finance']={scope:v3.finance_data(c,scope,u['id']) for scope in ('personal','shared')}; result['coin_ledger']=[dict(r) for r in c.execute('SELECT * FROM coin_ledger WHERE owner=?',(u['id'],))]; result['pet_v3']=v3.pet_data(c,u['id']); result['v4']=v4.export_data(c,u['id'])
+        result['schema']=8; result['finance']={scope:v3.finance_data(c,scope,u['id']) for scope in ('personal','shared')}; result['coin_ledger']=[dict(r) for r in c.execute('SELECT * FROM coin_ledger WHERE owner=?',(u['id'],))]; result['pet_v3']=v3.pet_data(c,u['id']); result['v4']=v4.export_data(c,u['id']); result['v6']={'meta':{r[0]:json.loads(r[1]) for r in c.execute("SELECT m.record_id,m.payload FROM v6_meta m JOIN records r ON r.id=m.record_id WHERE r.owner=?",(u['id'],))},'reviews':[dict(r) for r in c.execute('SELECT * FROM v6_review WHERE owner=?',(u['id'],))]}
+    result['v8']=v8.state(req)
     return JSONResponse(result,headers={'Content-Disposition':'attachment; filename="diary-export.json"'})
 class Plan(BaseModel): day:str; minutes:int=Field(ge=15,le=720)
 @app.post('/api/plan')
@@ -333,4 +351,7 @@ def shop(req:Request):
 import v3
 import v4
 import v5
+import v6
+import v8
+import v81
 init()
